@@ -15,6 +15,11 @@ import queries
 import sync
 
 app = Flask(__name__)
+# Sem debug, o Jinja cacheia o template e a página fica servindo HTML velho
+# mesmo depois de editar. Recarrega sempre e revalida o static pelo mtime.
+app.config["TEMPLATES_AUTO_RELOAD"] = True
+app.jinja_env.auto_reload = True
+app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
 
 
 def brl(v):
