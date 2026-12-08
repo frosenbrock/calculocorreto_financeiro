@@ -99,18 +99,136 @@ def _parse(s, default):
         return default
 
 
-def sparkline(values, width=760, height=120, pad=6):
-    if not values:
+def _compact(v):
+    """Rótulo curto para eixo: 1.2k em vez de 1.234."""
+    if v >= 1000:
+        return f"{v/1000:.1f}k".replace(".", ",")
+    return f"{v:.0f}"
+
+
+def _path(points):
+    if not points:
         return ""
-    top = max(values) or 1
-    n = len(values)
-    step = (width - 2 * pad) / max(1, n - 1)
-    pts = []
-    for i, v in enumerate(values):
-        x = pad + i * step
-        y = height - pad - (v / top) * (height - 2 * pad)
-        pts.append(f"{x:.1f},{y:.1f}")
-    return " ".join(pts)
+    return "M " + " L ".join(f"{x:.1f} {y:.1f}" for x, y in points)
+
+
+def build_chart(rows, width=1000, height=250, hoje=None):
+    """Gráfico de linhas/área com eixos, grade e tooltip por dia.
+
+    Três séries no mesmo eixo (R$): receita do site, gasto em Ads e receita
+    atribuída. O eixo Y é compartilhado para a comparação ser honesta — escalas
+    separadas fariam o gasto parecer do tamanho da receita.
+    """
+    rows = [r for r in rows if r["gasto"] or r["receita"] or r["impressoes"]]
+    if len(rows) < 2:
+        return None
+
+    ml, mr, mt, mb = 46, 12, 12, 26
+    plot_w = width - ml - mr
+    plot_h = height - mt - mb
+
+    vmax = max(
+        max(r["receita"] for r in rows),
+        max(r["gasto"] for r in rows),
+        max(r["atribuida"] for r in rows),
+    )
+    # teto "redondo" para a grade não ficar em 3.847
+    passo = 10 ** max(0, len(str(int(vmax))) - 1)
+    for mult in (1, 1.5, 2, 2.5, 5, 10):
+        if vmax <= passo * mult:
+            vmax = passo * mult
+            break
+    vmax = vmax or 1
+
+    n = len(rows)
+    def xy(i, v):
+        x = ml + (plot_w * i / (n - 1))
+        y = mt + plot_h - (plot_h * v / vmax)
+        return x, y
+
+    hoje = hoje or date.today().isoformat()
+    series = []
+    for key, cor, dash in (
+        ("receita", "#4fd1a5", None),
+        ("gasto", "#5aa9ff", None),
+        ("atribuida", "#f0b45e", "4 3"),
+    ):
+        pts = [xy(i, r[key]) for i, r in enumerate(rows)]
+        serie = {"key": key, "cor": cor, "path": _path(pts)}
+        if dash:
+            serie["dash"] = dash
+        if key == "receita":
+            base = mt + plot_h
+            serie["area"] = (
+                serie["path"]
+                + f" L {pts[-1][0]:.1f} {base:.1f} L {pts[0][0]:.1f} {base:.1f} Z"
+            )
+        series.append(serie)
+
+    # grade horizontal + rótulos do eixo Y (4 faixas)
+    grid = []
+    for i in range(5):
+        v = vmax * i / 4
+        _, y = xy(0, v)
+        grid.append({"y": round(y, 1), "label": _compact(v), "zero": i == 0})
+
+    # rótulos do eixo X, no máximo 8 para não sobrepor
+    salto = max(1, round(n / 8))
+    xlabels = []
+    for i, r in enumerate(rows):
+        if i % salto and i != n - 1:
+            continue
+        x, _ = xy(i, 0)
+        xlabels.append({"x": round(x, 1), "label": f"{r['day'][8:10]}/{r['day'][5:7]}"})
+
+    # pontos com tooltip: um círculo por dia em cada série relevante
+    pontos = []
+    for i, r in enumerate(rows):
+        x, y = xy(i, r["receita"])
+        roa = (r["receita"] / r["gasto"]) if r["gasto"] else None
+        tip = (
+            f"{r['day'][8:10]}/{r['day'][5:7]}/{r['day'][:4]}\n"
+            f"Receita: R$ {r['receita']:.2f}\n"
+            f"Ads: R$ {r['gasto']:.2f}\n"
+            f"Atribuída: R$ {r['atribuida']:.2f}"
+            + (f"\nROA: {roa:.2f}x" if roa else "\nROA: —")
+        )
+        pontos.append(
+            {"x": round(x, 1), "y": round(y, 1), "tip": tip, "day": r["day"]}
+        )
+
+    vazio = [r for r in rows if not r["receita"]]
+    # o dia corrente entra no desenho, mas fica fora da média e do pico: ele
+    # ainda está coletando e afundaria os dois números
+    fechados = [r for r in rows if r["day"] < hoje] or rows
+    stats = {
+        "dias": n,
+        "media": sum(r["receita"] for r in fechados) / len(fechados),
+        "pico": max(fechados, key=lambda r: r["receita"]),
+        "pico_gasto": max(fechados, key=lambda r: r["gasto"]),
+        "sem_venda": len(vazio),
+        "unidades": sum(r["unidades"] for r in fechados),
+    }
+    # marca onde começa o dia ainda aberto, para a queda no fim não ser lida
+    # como colapso de receita
+    parcial_x = None
+    for i, r in enumerate(rows):
+        if r["day"] >= hoje:
+            parcial_x = round(xy(i, 0)[0], 1)
+            break
+    return {
+        "width": width,
+        "height": height,
+        "plot": {"ml": ml, "mr": mr, "mt": mt, "mb": mb},
+        "series": series,
+        "grid": grid,
+        "xlabels": xlabels,
+        "pontos": pontos,
+        "stats": stats,
+        "vmax": vmax,
+        "parcial_x": parcial_x,
+        "hoje": hoje,
+    }
 
 
 def site_age_minutes(info):
@@ -187,13 +305,7 @@ def index():
     conn.close()
 
     cron = list(reversed(dias))
-    chart = {
-        "receita": sparkline([r["receita"] for r in cron]),
-        "gasto": sparkline([r["gasto"] for r in cron]),
-        "atribuida": sparkline([r["atribuida"] for r in cron]),
-        "max": max([max(r["receita"], r["gasto"]) for r in cron], default=0),
-        "dias": len(cron),
-    }
+    chart = build_chart(cron, hoje=today.isoformat())
 
     roas = tot["roas_site"]
     return render_template(
