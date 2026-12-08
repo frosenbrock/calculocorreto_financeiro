@@ -34,10 +34,10 @@
 <body>
 <div class="wrap">
   <div class="top">
-    <h1>Vínculos anúncio → produto
-      <small>{{ total }} entidades no Ads · {{ sem_produto }} sem produto atribuído</small>
+    <h1>Ad → product links
+      <small>{{ total }} Ads entities · {{ sem_produto }} without a product</small>
     </h1>
-    <a href="/">← voltar ao painel</a>
+    <a href="/">← back to dashboard</a>
   </div>
 
   <form method="post" action="/vinculos">
@@ -45,7 +45,7 @@
     <div class="panel">
       <h2>{{ campanha }}</h2>
       <table>
-        <thead><tr><th style="width:90px">Nível</th><th>Nome</th><th style="width:250px">Produto</th><th style="width:110px">Origem</th></tr></thead>
+        <thead><tr><th style="width:90px">Nível</th><th>Name</th><th style="width:250px">Product</th><th style="width:110px">Source</th></tr></thead>
         <tbody>
         {% for e in itens %}
           <tr>
@@ -53,7 +53,7 @@
             <td>{{ e.name }}</td>
             <td>
               <select name="ent:{{ e.entity_id }}">
-                <option value="">— sem vínculo —</option>
+                <option value="">— no link —</option>
                 {% for p in prods %}
                   <option value="{{ p.slug }}" {% if p.slug == e.product_slug %}selected{% endif %}>{{ p.name }}</option>
                 {% endfor %}
@@ -66,7 +66,7 @@
       </table>
     </div>
     {% endfor %}
-    <button type="submit">Salvar vínculos</button>
+    <button type="submit">Save links</button>
   </form>
 </div>
 </body>

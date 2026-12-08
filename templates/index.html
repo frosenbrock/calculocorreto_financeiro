@@ -24,6 +24,16 @@
   form.filters{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
   input[type=date]{background:var(--panel);border:1px solid var(--line);color:var(--txt);
                    border-radius:7px;padding:6px 8px;font-size:13px}
+  .period{display:flex;align-items:center;gap:8px}
+  .period span{color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.6px}
+  .period select{background:var(--panel);border:1px solid var(--line);color:var(--txt);
+                 border-radius:7px;padding:7px 10px;font-size:13px;min-width:150px;cursor:pointer}
+  .period select:focus,.period select:hover{border-color:var(--accent)}
+  .custom{display:flex;align-items:center;gap:6px}
+  .custom[hidden]{display:none}
+  .dash{color:var(--muted)}
+  button.ghost{background:transparent;color:var(--muted)}
+  button.ghost:hover{color:var(--txt)}
   button,.chip{background:var(--panel);border:1px solid var(--line);color:var(--txt);
                border-radius:7px;padding:6px 11px;font-size:13px;cursor:pointer}
   button:hover,.chip:hover{border-color:var(--accent)}
@@ -106,12 +116,13 @@
                 animation:slide 1.1s linear infinite}
   @keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
   .modal .clock{font-variant-numeric:tabular-nums;color:var(--muted);font-size:12px}
-  .statusbar{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;
-             background:var(--panel);border:1px solid var(--line);border-radius:10px;
-             padding:9px 13px;margin:-4px 0 14px;font-size:12px;color:var(--muted)}
-  .statusbar .where{display:flex;flex-direction:column;gap:2px}
-  .statusbar .where b{color:var(--txt);font-weight:500}
+  .hgroup{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  a.hbtn{display:inline-block;border:1px solid var(--line);background:var(--panel);
+         color:var(--txt);border-radius:7px;padding:7px 13px;font-size:13px}
+  a.hbtn:hover{border-color:var(--accent);color:var(--accent)}
   form.syncbox{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  form.syncbox button{background:#1d5c48;border-color:#2b6a55;color:#eaf7f1}
+  form.syncbox button:hover{background:#226b53}
   @media(max-width:680px){.card .value{font-size:22px}}
 </style>
 </head>
@@ -120,43 +131,55 @@
 
 <header>
   <h1>Financeiro · calculocorreto.com
-    <small>Receita do site x investimento em OpenAI Ads · {{ de }} → {{ ate }}</small>
+    <small>{{ de }} → {{ ate }}{% if atualizado %} · atualizado {{ atualizado }}{% endif %}</small>
   </h1>
-  <form class="filters" method="get" action="/">
-    <input type="date" name="from" value="{{ de }}" min="{{ dmin }}" max="{{ dmax }}">
-    <input type="date" name="to" value="{{ ate }}" min="{{ dmin }}" max="{{ dmax }}">
-    <button type="submit">Aplicar</button>
-    {% for key, label in presets.items() %}
-      <a class="chip {% if preset == key %}on{% endif %}" href="/?preset={{ key }}">{{ label }}</a>
-    {% endfor %}
-  </form>
-</header>
-
-<div class="statusbar">
-  <span class="where">
-    <span>
-      {% if site_info %}
-        <b>Site:</b> {{ site_info.day[8:10] }}/{{ site_info.day[5:7] }} coletado às {{ site_info.fetched_at[11:16] }} UTC
-        {% if site_age is not none %}({{ 'agora mesmo' if site_age == 0 else 'há ' ~ site_age ~ ' min' }}){% endif %}
-        · {{ site_info.total|brl }} · {{ site_info.sales }} venda(s)
-        {% if site_info.day >= hoje %}<span class="pill partial">parcial</span>{% endif %}
-      {% else %}Site: ainda não coletado neste painel{% endif %}
-    </span>
-    <span>
-      {% if sync_info %}
-        <b>Ads:</b> última sincronização {{ sync_info.ran_at }} UTC · {{ sync_info.rows_delivery }} linhas de entrega ·
-        {{ sync_info.rows_sales }} linhas de venda atribuída ({{ sync_info.since }} → {{ sync_info.until }})
-      {% else %}Ads: banco ainda não sincronizado{% endif %}
-      · <a href="/vinculos">Editar vínculos anúncio → produto</a>
-    </span>
-  </span>
+  <div class="hgroup">
   <form method="post" action="/sync" class="syncbox" data-sync
         data-site-day="{{ site_info.day if site_info else '' }}"
         data-site-age="{{ site_age if site_age is not none else '' }}">
-    <span class="muted small">site (webhook) + Ads · recarrega de {{ span.desde[8:10] }}/{{ span.desde[5:7] }} até hoje</span>
-    <button type="submit" title="Puxa a receita do site dia a dia e a entrega do Ads; dias fechados não mudam">Revisar os dados</button>
+    <button type="submit" title="Pull site revenue and Ads delivery again">Update data</button>
   </form>
-</div>
+  <a class="hbtn" href="/vinculos" title="Map each ad / group / campaign to a product">Links</a>
+  <form class="filters" method="get" action="/" id="filters">
+    <label class="period">
+      <span>Period</span>
+      <select name="preset" id="preset">
+        {% for key, label in presets.items() %}
+          <option value="{{ key }}" {% if preset == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+        <option value="custom" {% if not preset %}selected{% endif %}>Custom</option>
+      </select>
+    </label>
+    <span class="custom" id="custom" {% if preset %}hidden{% endif %}>
+      <input type="date" name="from" value="{{ de }}" min="{{ dmin }}" max="{{ dmax }}">
+      <span class="dash">→</span>
+      <input type="date" name="to" value="{{ ate }}" min="{{ dmin }}" max="{{ dmax }}">
+      <button type="submit">Apply</button>
+    </span>
+  </form>
+  <script>
+    (function () {
+      var form = document.getElementById('filters');
+      var sel = document.getElementById('preset');
+      var custom = document.getElementById('custom');
+      if (!form) return;
+      sel.addEventListener('change', function () {
+        if (sel.value === 'custom') {
+          custom.hidden = false;
+          (custom.querySelector('input') || {}).focus?.();
+          return;
+        }
+        custom.hidden = true;
+        form.submit();
+      });
+      form.addEventListener('submit', function () {
+        if (sel.value !== 'custom') sel.value = 'custom';
+        sel.disabled = true;
+      });
+    })();
+  </script>
+  </div>
+</header>
 
 {% if request.args.get('erro') %}<div class="err">{{ request.args.get('erro') }}</div>{% endif %}
 {% if request.args.get('aviso') %}<div class="warn">{{ request.args.get('aviso') }}</div>{% endif %}
@@ -165,7 +188,7 @@
   <span>{{ span.dias }} dia(s) de Ads ainda abertos desde {{ span.desde[8:10] }}/{{ span.desde[5:7] }} ·
   R$ {{ '%.2f'|format(span.gasto)|replace('.', ',') }} provisórios</span>
   <form method="post" action="/sync" data-sync>
-    <button type="submit">Atualizar esses dias</button>
+    <button type="submit">Refresh these days</button>
   </form>
 </div>
 {% endif %}
@@ -214,6 +237,7 @@
   </div>
 </div>
 
+{% if chart.dias > 1 %}
 <div class="panel">
   <h2>Tendência diária ({{ chart.dias }} dias)</h2>
   {% if chart.receita %}
@@ -231,6 +255,7 @@
   </div>
   {% else %}<p class="muted">Sem dados no período.</p>{% endif %}
 </div>
+{% endif %}
 
 <div class="panel">
   <h2>Dia a dia
@@ -342,7 +367,7 @@
   </div>
 </div>
 
-{% if parados %}
+{% if parados and mostrar_parados %}
 <div class="panel">
   <h2>No catálogo, sem movimento no período
     <span class="key count">{{ parados|length }} de {{ cat.total }} produtos · {{ cat.com_venda }} com venda · {{ cat.com_campanha }} com campanha</span>
@@ -355,6 +380,7 @@
 </div>
 {% endif %}
 
+{% if mostrar_campanhas %}
 <div class="panel">
   <h2>Por campanha e grupo do Ads
     <span class="key"><i class="k-ext"></i>OpenAI Ads</span>
@@ -390,6 +416,7 @@
   </table>
   </div>
 </div>
+{% endif %}
 
 {% if ajustes %}
 <div class="panel">

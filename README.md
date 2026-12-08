@@ -79,6 +79,18 @@ do CSV — o webhook vê vendas que ainda não entraram no extrato.
 O arquivo anterior (só out-dez) está em `data/vendas-ate-2026-12-07.bak.csv`.
 Para reprocessar o histórico inteiro: `python3 sync.py --skip-ads`.
 
+## Quando o dia do site volta fechado
+
+O webhook devolve o dia **aberto** até a meia-noite: um corte às 22:17 de 07/12
+trazia R$ 327,80 e o mesmo dia às 08:55 de 08/12 trouxe R$ 339,60. Por isso o
+controle de pendência usa o **`as_of` (horário do corte, no fuso local)**, nunca
+o `fetched_at` — que o SQLite grava em UTC e fazia um corte de 22:17 parecer
+"do dia seguinte".
+
+`site_days()` recoloca na fila qualquer dia cujo corte ainda seja do próprio
+dia, além de hoje e ontem. Quando o corte já é depois da meia-noite, o dia é
+gravado com `closed = 1` e sai da fila.
+
 ## Ajustes manuais de receita
 
 O webhook conta **pagamento**, não venda fechada: um PIX duplicado, um checkout

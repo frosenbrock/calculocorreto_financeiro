@@ -5,6 +5,7 @@ Rodar:  python app.py            (porta 8737 por padrão)
 """
 
 import os
+from calendar import monthrange
 from datetime import date, datetime, timedelta, timezone
 
 from flask import Flask, redirect, render_template, request, url_for
@@ -33,12 +34,57 @@ def num(v):
 app.add_template_filter(brl, "brl")
 app.add_template_filter(num, "num")
 
+# ordem do dropdown; chave -> rótulo
 PRESETS = {
-    "7": "Últimos 7 dias",
-    "30": "Últimos 30 dias",
-    "90": "Últimos 90 dias",
-    "all": "Tudo",
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "7d": "7 days",
+    "30d": "30 days",
+    "90d": "90 days",
+    "12m": "12 months",
+    "this_month": "This Month",
+    "last_month": "Last Month",
+    "ytd": "Year to Date",
+    "all": "All Time",
 }
+PRESET_PADRAO = "30d"
+
+
+def preset_range(key, hoje, dmin, dmax):
+    """Converte o preset em (início, fim) de janela.
+
+    Datas "para trás" contam a partir do último dia com dado (`dmax`), que é o
+    que o dono espera ao olhar um painel histórico — "7 days" significa os 7
+    dias com movimento, não os 7 dias do calendário se a coleta parou.
+    """
+    fim = _parse(dmax, hoje) if isinstance(dmax, str) else (dmax or hoje)
+    if key == "today":
+        return hoje, hoje
+    if key == "yesterday":
+        ontem = hoje - timedelta(days=1)
+        return ontem, ontem
+    if key == "7d":
+        return fim - timedelta(days=6), fim
+    if key == "30d":
+        return fim - timedelta(days=29), fim
+    if key == "90d":
+        return fim - timedelta(days=89), fim
+    if key == "12m":
+        ano, mes = fim.year - 1, fim.month
+        dia = min(fim.day, monthrange(ano, mes)[1])
+        return date(ano, mes, dia), fim
+    if key == "this_month":
+        return fim.replace(day=1), fim
+    if key == "last_month":
+        primeiro = fim.replace(day=1)
+        ultimo = primeiro - timedelta(days=1)
+        return ultimo.replace(day=1), ultimo
+    if key == "ytd":
+        return date(fim.year, 1, 1), fim
+    if key == "all":
+        inicio = _parse(dmin, fim) if isinstance(dmin, str) else (dmin or fim)
+        return inicio, fim
+    return None
 
 
 def _parse(s, default):
@@ -74,6 +120,30 @@ def site_age_minutes(info):
     return max(0, int((datetime.now(timezone.utc) - stamp).total_seconds() // 60))
 
 
+def ultima_atualizacao(sync_info, site_info):
+    """Quando os dados foram buscados pela última vez, no fuso local.
+
+    `ran_at`/`fetched_at` vêm do SQLite em UTC; mostrar UTC num painel que
+    decide horário comercial só confunde. Pega o mais recente dos dois.
+    """
+    marcas = []
+    for chave, info in (("ran_at", sync_info), ("fetched_at", site_info)):
+        if not info or not info.get(chave):
+            continue
+        try:
+            marcas.append(
+                datetime.strptime(info[chave], "%Y-%m-%d %H:%M:%S").replace(
+                    tzinfo=timezone.utc
+                )
+            )
+        except (TypeError, ValueError):
+            continue
+    if not marcas:
+        return None
+    local = max(marcas).astimezone(timezone(timedelta(hours=-3)))
+    return local.strftime("%d/%m às %H:%M")
+
+
 @app.route("/")
 def index():
     conn = db.connect()
@@ -83,13 +153,15 @@ def index():
     default_from = default_to - timedelta(days=29)
 
     preset = request.args.get("preset")
-    if preset == "all":
-        to = default_to
-        start = _parse(dmin, default_from)
-    elif preset in PRESETS:
-        to = default_to
-        start = to - timedelta(days=int(preset) - 1)
+    # sem parâmetro nenhum: abre no padrão em vez de cair em "Custom", para o
+    # dropdown refletir a janela que a página está realmente mostrando
+    if not preset and not (request.args.get("from") or request.args.get("to")):
+        preset = PRESET_PADRAO
+    faixa = preset_range(preset, today, dmin, default_to) if preset in PRESETS else None
+    if faixa:
+        start, to = faixa
     else:
+        preset = None
         start = _parse(request.args.get("from"), default_from)
         to = _parse(request.args.get("to"), default_to)
     if start > to:
@@ -136,6 +208,10 @@ def index():
         site_info=site_info,
         site_age=site_age_minutes(site_info),
         span=span,
+        atualizado=ultima_atualizacao(sync_info, site_info),
+        # painéis escondidos a pedido; religar é só virar a flag
+        mostrar_parados=False,
+        mostrar_campanhas=False,
         ajustes=ajustes,
         dias_ajustados=dias_ajustados,
         roas=roas,

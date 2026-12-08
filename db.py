@@ -123,7 +123,8 @@ CREATE TABLE IF NOT EXISTS site_day_status (
     sales      INTEGER,
     paywalls   INTEGER,
     checkouts  INTEGER,
-    conversion REAL
+    conversion REAL,
+    closed     INTEGER NOT NULL DEFAULT 0  -- corte já é depois da meia-noite
 );
 
 -- receita efetiva: dia coletado do site manda; o CSV cobre só o que falta
@@ -238,6 +239,11 @@ def _migrate(conn):
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(products)")}
     if "active" not in cols:
         conn.execute("ALTER TABLE products ADD COLUMN active INTEGER NOT NULL DEFAULT 1")
+    site_cols = {r["name"] for r in conn.execute("PRAGMA table_info(site_day_status)")}
+    if site_cols and "closed" not in site_cols:
+        conn.execute(
+            "ALTER TABLE site_day_status ADD COLUMN closed INTEGER NOT NULL DEFAULT 0"
+        )
     conn.commit()
 
 

@@ -168,13 +168,13 @@ def import_site_day(conn, data):
     )
     conn.execute(
         """INSERT INTO site_day_status(day, as_of, fetched_at, total, sales,
-                                       paywalls, checkouts, conversion)
-           VALUES (?,?,datetime('now'),?,?,?,?,?)
+                                       paywalls, checkouts, conversion, closed)
+           VALUES (?,?,datetime('now'),?,?,?,?,?,?)
            ON CONFLICT(day) DO UPDATE SET
              as_of=excluded.as_of, fetched_at=excluded.fetched_at,
              total=excluded.total, sales=excluded.sales,
              paywalls=excluded.paywalls, checkouts=excluded.checkouts,
-             conversion=excluded.conversion""",
+             conversion=excluded.conversion, closed=excluded.closed""",
         (
             day,
             data.get("as_of"),
@@ -183,52 +183,53 @@ def import_site_day(conn, data):
             int(data.get("paywalls") or 0),
             int(data.get("checkouts") or 0),
             data.get("conversion_percent"),
+            int(_snapshot_closed(data.get("as_of"), day)),
         ),
     )
     conn.commit()
     return len(rows), skipped
 
 
+def _snapshot_closed(as_of, day):
+    """O site só devolve o dia fechado a partir da meia-noite seguinte.
+
+    `as_of` é o horário do corte, no fuso local (-03). Um corte às 22:17 do
+    próprio dia ainda é provisório, mesmo que a coleta tenha acontecido 01:17
+    UTC do dia seguinte — por isso a comparação é pela data local do corte, e
+    nunca por `fetched_at`, que o SQLite grava em UTC.
+    """
+    if not as_of:
+        return False
+    try:
+        corte = datetime.fromisoformat(as_of)
+    except ValueError:
+        return False
+    return corte.date() > date.fromisoformat(day)
+
+
 def site_days(conn, today=None, limit=None):
-    """Dias que valem uma consulta agora.
+    """Dias que valem uma consulta agora, do mais recente para o mais antigo.
 
     - hoje sempre: o número cresce até a meia-noite;
-    - dia coletado antes de fechar (`fetched_at` no próprio dia) é relido,
-      porque só depois da meia-noite o site devolve o dia 100% fechado;
-    - buracos entre a última coleta e hoje entram na fila, do mais antigo
-      para o mais novo, sempre limitados a `limit` por clique.
+    - ontem sempre: um clique às 00:30 ainda pega o dia anterior aberto;
+    - dia já coletado mas com corte provisório volta para a fila;
+    - dia nunca coletado também entra, até o limite de `SITE_MAX_DAYS`.
     """
     today = today or date.today()
     limit = limit or SITE_MAX_DAYS
 
-    fetched = {
-        r["day"]: r["fetched_at"]
-        for r in conn.execute("SELECT day, fetched_at FROM site_day_status")
+    status = {
+        r["day"]: r["as_of"]
+        for r in conn.execute("SELECT day, as_of FROM site_day_status")
     }
-    fila = [today.isoformat()]
 
-    for day, fetched_at in fetched.items():
-        if date.fromisoformat(day) < today and (fetched_at or "")[:10] <= day:
+    fila = [today.isoformat()]
+    for dias_atras in range(1, limit):
+        day = (today - timedelta(days=dias_atras)).isoformat()
+        if day not in status or not _snapshot_closed(status[day], day):
             fila.append(day)
 
-    last = conn.execute("SELECT MAX(day) FROM site_day_status").fetchone()[0]
-    start = (
-        date.fromisoformat(last) + timedelta(days=1)
-        if last
-        else today - timedelta(days=2)
-    )
-    start = max(start, today - timedelta(days=limit))
-    dia = start
-    while dia < today:
-        fila.append(dia.isoformat())
-        dia += timedelta(days=1)
-
-    seen, unique = set(), []
-    for day in fila:
-        if day not in seen:
-            seen.add(day)
-            unique.append(day)
-    return unique[:limit]
+    return fila[:limit]
 
 
 def import_site_revenue(conn, today=None, limit=None, pause=None):
