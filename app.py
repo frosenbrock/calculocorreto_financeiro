@@ -267,6 +267,17 @@ def ultima_atualizacao(sync_info, site_info):
     return local.strftime("%d/%m às %H:%M")
 
 
+@app.errorhandler(500)
+def _erro(exc):
+    """500 sem log é impossível de diagnosticar pelo navegador."""
+    app.logger.exception("falha ao renderizar o painel")
+    return (
+        "<h1>Erro ao montar o painel</h1>"
+        "<p>Veja o terminal do servidor para o traceback.</p>",
+        500,
+    )
+
+
 @app.route("/")
 def index():
     conn = db.connect()
